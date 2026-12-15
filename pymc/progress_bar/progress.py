@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from contextlib import nullcontext
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, Literal, Protocol, Self
@@ -37,14 +38,18 @@ if TYPE_CHECKING:
     from pymc.step_methods.compound import BlockedStep, CompoundStep
 
 
-ProgressBarOptions = Literal[
-    "combined",
-    "split",
-    "combined+stats",
-    "stats+combined",
-    "split+stats",
-    "stats+split",
-]
+ProgressBarOptions = (
+    Mapping[str, Any]
+    | bool
+    | Literal[
+        "combined",
+        "split",
+        "combined+stats",
+        "stats+combined",
+        "split+stats",
+        "stats+split",
+    ]
+)
 
 
 class ProgressBackend(Protocol):
@@ -90,6 +95,8 @@ class ProgressBarManager(ABC):
     _show_progress: bool
     combined_progress: bool
     full_stats: bool
+    force_output: bool | None
+    force_output_freq: int | float
     n_bars: int
     step_name: str = "Completed"
 
@@ -112,40 +119,76 @@ class ProgressBarManager(ABC):
         """
         self.n_bars = n_bars
         self._progressbar_theme = progressbar_theme
+        options = self._parse_progressbar_options(progressbar)
+        self._show_progress = options["show_progress"]
+        self.combined_progress = options["combined_progress"]
+        self.full_stats = options["full_stats"]
+        self.force_output = options["force_output"]
+        self.force_output_freq = options["force_output_freq"]
 
+    @staticmethod
+    def _parse_progressbar_options(progressbar: ProgressBarOptions) -> dict[str, Any]:
+        progressbar_options = {
+            "combined_progress": False,
+            "full_stats": True,
+            "show_progress": True,
+            "force_output": None,
+            "force_output_freq": 60,  # maximum frequency of forced printouts
+        }
+        if progressbar is True:
+            return progressbar_options
+        if progressbar is False:
+            progressbar_options["show_progress"] = False
+            return progressbar_options
+        if isinstance(progressbar, Mapping):
+            for k, v in progressbar.items():
+                if k not in progressbar_options:
+                    raise ValueError(
+                        "Invalid value for `progressbar`: key must be one of 'combined_progress', "
+                        "'full_stats', 'show_progress','force_output', or 'force_output_freq'. "
+                        f"Got {k}."
+                    )
+                elif k == "force_output_freq":
+                    if not isinstance(v, int | float):
+                        raise ValueError(
+                            "Invalid value for `progressbar`: `progressbar['force_output_freq']` "
+                            f"must be real or float. Got {v}."
+                        )
+                elif not isinstance(v, bool):
+                    raise ValueError(
+                        f"Invalid value for `progressbar`: `progressbar['{k}']` must be bool. "
+                        f" Got {v}."
+                    )
+                progressbar_options[k] = v
+            return progressbar_options
         match progressbar:
-            case True:
-                self.combined_progress = False
-                self.full_stats = True
-                show_progress = True
             case False:
-                self.combined_progress = False
-                self.full_stats = True
-                show_progress = False
+                progressbar_options["combined_progress"] = False
+                progressbar_options["full_stats"] = True
+                progressbar_options["show_progress"] = False
             case "combined":
-                self.combined_progress = True
-                self.full_stats = False
-                show_progress = True
+                progressbar_options["combined_progress"] = True
+                progressbar_options["full_stats"] = False
+                progressbar_options["show_progress"] = True
             case "split":
-                self.combined_progress = False
-                self.full_stats = False
-                show_progress = True
+                progressbar_options["combined_progress"] = False
+                progressbar_options["full_stats"] = False
+                progressbar_options["show_progress"] = True
             case "combined+stats" | "stats+combined":
-                self.combined_progress = True
-                self.full_stats = True
-                show_progress = True
+                progressbar_options["combined_progress"] = True
+                progressbar_options["full_stats"] = True
+                progressbar_options["show_progress"] = True
             case "split+stats" | "stats+split":
-                self.combined_progress = False
-                self.full_stats = True
-                show_progress = True
+                progressbar_options["combined_progress"] = False
+                progressbar_options["full_stats"] = True
+                progressbar_options["show_progress"] = True
             case _:
                 raise ValueError(
                     "Invalid value for `progressbar`. Valid values are True (default), "
                     "False (no progress bar), one of 'combined', 'split', 'split+stats', "
-                    "or 'combined+stats'."
+                    "or 'combined+stats', or a dict."
                 )
-
-        self._show_progress = show_progress
+        return progressbar_options
 
     def _create_backend(
         self,
@@ -194,6 +237,8 @@ class ProgressBarManager(ABC):
                 theme=self._progressbar_theme
                 if isinstance(self._progressbar_theme, Theme)
                 else None,
+                force_output=self.force_output,
+                force_output_freq=self.force_output_freq,
             )
 
     def __enter__(self) -> Self:
