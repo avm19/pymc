@@ -12,6 +12,7 @@
 #   See the License for the specific language governing permissions and
 #   limitations under the License.
 
+import time
 import warnings
 
 from collections.abc import Iterable
@@ -201,6 +202,8 @@ class RichProgressBackend:
         progress_columns: list,
         progress_stats: dict[str, list[Any]],
         theme: Theme | None = None,
+        force_output: bool | None = None,
+        force_output_freq: int | float = 60,
     ):
         """Initialize the Rich progress backend.
 
@@ -229,12 +232,27 @@ class RichProgressBackend:
         self.combined = combined
         self.full_stats = full_stats
         self.progress_stats = progress_stats
+        self.force_output = force_output
+        self.force_output_freq = force_output_freq
+        self._prev_force_output_time: float | None = None
 
         self._progress = self._create_progress_bar(
             progress_columns=progress_columns,
             theme=default_progress_theme if theme is None else theme,
         )
         self._tasks: list[TaskID | None] = []
+
+        # As of Rich v15, Progress and Live interact in such a way that the progress bar may be not
+        # printed or updated depending on the values of the Console attributes `is_jupyter`,
+        # `is_terminal` and `is_interactive`. Determine ad hoc if
+        console = self._progress.console
+        if self.force_output is None and not (console.is_jupyter or console.is_terminal):
+            warnings.warn(
+                "Non-interactive shell is detected. Consider calling `pymc.sample()` with "
+                "`progressbar=dict(force_output=True)` for reliable progress bar output or "
+                "`progressbar=dict(force_output=False)` to suppress this warning.",
+                UserWarning,
+            )
 
     def _create_progress_bar(
         self,
@@ -379,6 +397,16 @@ class RichProgressBackend:
             total=total,
             **stats,
         )
+
+        # Use task-independent timers and logic for force output purposes.
+        # Print on the 1st update or on updates that see the specified time period exceeded.
+        now = time.time()
+        if self.force_output and (
+            self._prev_force_output_time is None
+            or (now - self._prev_force_output_time) > self.force_output_freq
+        ):
+            self._progress.console.print(self._progress)
+            self._prev_force_output_time = now
 
 
 def RichSimpleProgress(theme: Theme | None):
