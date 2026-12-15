@@ -249,8 +249,8 @@ class RichProgressBackend:
         if self.force_output is None and not (console.is_jupyter or console.is_terminal):
             warnings.warn(
                 "Non-interactive shell is detected. Consider calling `pymc.sample()` with "
-                "`force_output=True` for reliable progress bar output or `force_output=False` "
-                "to suppress this warning.",
+                "`progressbar=dict(force_output=True)` for reliable progress bar output or "
+                "`progressbar=dict(force_output=False)` to suppress this warning.",
                 UserWarning,
             )
 
